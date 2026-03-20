@@ -16,9 +16,14 @@ frontend/dist/
 .DS_Store
 Thumbs.db
 
+# Sapling SCM
+.sl/
+
 # Environment
 .env
 .env.local
 
 # Tasks (local workflow)
 tasks/
+
+CLAUDE.md
