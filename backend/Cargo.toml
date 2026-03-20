@@ -1,0 +1,28 @@
+[package]
+name = "comp-vision-backend"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# Web framework — Axum 0.8 is the latest, built on top of hyper and tower
+axum = { version = "0.8", features = ["ws"] }
+
+# Async runtime — Tokio powers all async I/O (networking, timers, etc.)
+tokio = { version = "1", features = ["full"] }
+
+# CORS and other HTTP middleware
+tower-http = { version = "0.6", features = ["cors"] }
+
+# Tower — service abstractions used by Axum
+tower = "0.5"
+
+# Serialization — converts Rust structs to/from JSON
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Structured logging — production-grade observability
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Futures utilities — needed for WebSocket stream handling
+futures = "0.3"
