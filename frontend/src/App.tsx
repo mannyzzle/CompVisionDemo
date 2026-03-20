@@ -1,5 +1,9 @@
 import { Header } from './components/Header';
 import { ConnectionStatus } from './components/ConnectionStatus';
+import { AlertBar } from './components/AlertBar';
+import { VideoFeed } from './components/VideoFeed';
+import { TelemetryPanel } from './components/TelemetryPanel';
+import { useWebSocket } from './hooks/useWebSocket';
 
 const appStyle: React.CSSProperties = {
   minHeight: '100vh',
@@ -10,20 +14,23 @@ const appStyle: React.CSSProperties = {
 
 const mainStyle: React.CSSProperties = {
   display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  padding: '80px 24px',
-  color: '#6b7280',
-  fontSize: '14px',
+  gap: '16px',
+  padding: '16px 24px',
+  alignItems: 'flex-start',
 };
 
 function App() {
+  const wsUrl = `ws://${window.location.hostname}:3001/ws`;
+  const { status, frame } = useWebSocket(wsUrl);
+
   return (
     <div style={appStyle}>
       <Header />
-      <ConnectionStatus status="disconnected" />
+      <ConnectionStatus status={status} />
+      {frame && <AlertBar frame={frame} />}
       <main style={mainStyle}>
-        Telemetry panels will appear here in Phase 2
+        <VideoFeed frameBase64={frame?.frame_base64 ?? null} />
+        <TelemetryPanel frame={frame} />
       </main>
     </div>
   );

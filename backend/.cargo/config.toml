@@ -1,0 +1,3 @@
+# macOS (Apple Silicon) — tell pkg-config where Homebrew installs OpenCV
+[env]
+PKG_CONFIG_PATH = "/opt/homebrew/opt/opencv/lib/pkgconfig"

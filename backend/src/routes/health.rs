@@ -7,6 +7,8 @@
 use axum::{routing::get, Json, Router};
 use serde::Serialize;
 
+use crate::AppState;
+
 /// The response body for the health check endpoint.
 /// `#[derive(Serialize)]` auto-generates JSON serialization code.
 /// Axum's `Json<T>` wrapper will call this to produce the response body.
@@ -18,7 +20,9 @@ pub struct HealthResponse {
 
 /// Creates a Router with the health check route.
 /// This function is called from main.rs and merged into the main router.
-pub fn router() -> Router {
+/// Returns Router<AppState> to be compatible with the stateful WebSocket router,
+/// even though this handler doesn't use the state.
+pub fn router() -> Router<AppState> {
     Router::new().route("/health", get(health_check))
 }
 

@@ -1,15 +1,21 @@
-// routes/ws.rs — WebSocket echo endpoint
+// routes/ws.rs — WebSocket telemetry streaming endpoint
 //
-// WebSockets provide full-duplex communication over a single TCP connection.
-// Unlike HTTP (request→response), both sides can send messages at any time.
-// This is perfect for real-time telemetry: the backend pushes data to the frontend
-// without the frontend having to poll.
+// This handler upgrades HTTP connections to WebSocket and streams
+// real-time tracking data from the camera capture thread to the browser.
 //
-// For Phase 1, this is a simple "echo" server — it sends back whatever it receives.
-// In Phase 2, we'll replace this with a telemetry data stream.
+// Architecture:
+//   Camera Thread → broadcast::Sender → [this handler] → WebSocket → Browser
+//
+// Each client gets its own broadcast::Receiver via `.subscribe()`.
+// The `tokio::select!` macro handles both:
+//   - Outgoing: forwarding tracking frames from the broadcast channel
+//   - Incoming: handling client messages (close, future commands)
 
 use axum::{
-    extract::ws::{Message, WebSocket, WebSocketUpgrade},
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        State,
+    },
     response::Response,
     routing::get,
     Router,
@@ -17,58 +23,94 @@ use axum::{
 use futures::{SinkExt, StreamExt};
 use tracing::{info, warn};
 
+use crate::AppState;
+
 /// Creates a Router with the WebSocket route.
-pub fn router() -> Router {
+///
+/// Note: This returns `Router<AppState>` instead of `Router` (which is `Router<()>`).
+/// This tells Axum that this router needs application state to function.
+/// The state is provided when the router is merged in main.rs via `.with_state()`.
+pub fn router() -> Router<AppState> {
     Router::new().route("/ws", get(ws_handler))
 }
 
 /// HTTP handler that upgrades the connection to WebSocket.
 ///
-/// `WebSocketUpgrade` is an Axum extractor — it reads the incoming request
-/// and prepares the protocol upgrade. The `.on_upgrade()` callback runs
-/// once the upgrade handshake completes.
-async fn ws_handler(ws: WebSocketUpgrade) -> Response {
+/// `State(state)` extracts the AppState (Arc<broadcast::Sender>) from the request.
+/// This is Axum's dependency injection — the state was registered with `.with_state()`
+/// in main.rs, and Axum automatically provides it to handlers that request it.
+async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
     info!("New WebSocket connection request");
-    // `on_upgrade` takes a closure that receives the established WebSocket.
-    // `handle_socket` is an async function that manages the connection's lifetime.
-    ws.on_upgrade(handle_socket)
+    // `move` captures `state` into the closure so it's available in handle_socket.
+    // Without `move`, Rust would try to borrow `state`, but the closure outlives
+    // this function (it runs after the HTTP response is sent).
+    ws.on_upgrade(move |socket| handle_socket(socket, state))
 }
 
 /// Manages a single WebSocket connection.
 ///
-/// `socket.split()` gives us separate send/receive halves — this is a common
-/// pattern in Rust async I/O to avoid borrow conflicts. You can send and
-/// receive concurrently without a mutex.
-async fn handle_socket(socket: WebSocket) {
-    // Split the socket into a sender and receiver.
-    // `sender` implements `Sink` (for sending) and `receiver` implements `Stream` (for receiving).
+/// This function runs for the lifetime of the connection. It uses `tokio::select!`
+/// to concurrently:
+/// 1. Forward tracking frames from the broadcast channel to the client
+/// 2. Listen for incoming messages from the client (close frames, future commands)
+async fn handle_socket(socket: WebSocket, state: AppState) {
     let (mut sender, mut receiver) = socket.split();
 
-    info!("WebSocket connection established");
+    // Subscribe to the broadcast channel to receive tracking frames.
+    // Each subscriber gets its own independent stream of messages.
+    // If this subscriber falls behind (> 16 frames), it will receive
+    // a Lagged error and skip to the latest frame.
+    let mut rx = state.subscribe();
 
-    // `.next()` pulls the next message from the stream.
-    // `while let Some(...)` loops until the stream ends (client disconnects).
-    // The `Ok(msg)` pattern filters out transport errors automatically.
-    while let Some(Ok(msg)) = receiver.next().await {
-        match msg {
-            // Text message — echo it back
-            Message::Text(text) => {
-                info!("Received: {}", text);
-                if sender.send(Message::Text(text)).await.is_err() {
-                    // If send fails, the client disconnected — break out of the loop
-                    break;
+    info!("WebSocket connection established, subscribed to tracking feed");
+
+    loop {
+        // `tokio::select!` waits for the first of multiple async operations to complete.
+        // This is Rust's equivalent of JavaScript's Promise.race() but more powerful —
+        // it cancels the other branches when one completes.
+        tokio::select! {
+            // Branch 1: A new tracking frame is available from the camera thread
+            result = rx.recv() => {
+                match result {
+                    Ok(json) => {
+                        // Send the tracking frame to the WebSocket client
+                        if sender.send(Message::Text(json.into())).await.is_err() {
+                            // Send failed — client disconnected
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                        // Client fell behind — skip n frames and continue.
+                        // This is normal under load and better than blocking.
+                        warn!("WebSocket client lagged, skipped {} frames", n);
+                    }
+                    Err(_) => {
+                        // Channel closed — camera thread stopped
+                        warn!("Broadcast channel closed");
+                        break;
+                    }
                 }
             }
-            // Close message — the client wants to disconnect gracefully
-            Message::Close(_) => {
-                info!("Client sent close frame");
-                break;
+
+            // Branch 2: A message arrived from the client
+            msg = receiver.next() => {
+                match msg {
+                    // Client sent a close frame — disconnect gracefully
+                    Some(Ok(Message::Close(_))) | None => {
+                        info!("Client disconnected");
+                        break;
+                    }
+                    // Future: handle client commands (e.g., change color targets)
+                    Some(Ok(_)) => {}
+                    // Transport error
+                    Some(Err(e)) => {
+                        warn!("WebSocket receive error: {}", e);
+                        break;
+                    }
+                }
             }
-            // Ping/Pong — handled automatically by Axum, but we match them
-            // to be explicit. `_` catches Binary and other message types.
-            _ => {}
         }
     }
 
-    warn!("WebSocket connection closed");
+    info!("WebSocket connection closed");
 }

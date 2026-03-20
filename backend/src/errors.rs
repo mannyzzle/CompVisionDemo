@@ -16,6 +16,8 @@ use tracing::error;
 pub enum AppError {
     /// A generic internal error with a message
     Internal(String),
+    /// An error from the OpenCV library (camera, image processing, etc.)
+    OpenCv(String),
 }
 
 // `impl IntoResponse` tells Axum how to convert our error into an HTTP response.
@@ -28,6 +30,10 @@ impl IntoResponse for AppError {
             AppError::Internal(msg) => {
                 // Log the error server-side for debugging
                 error!("Internal error: {}", msg);
+                (StatusCode::INTERNAL_SERVER_ERROR, msg)
+            }
+            AppError::OpenCv(msg) => {
+                error!("OpenCV error: {}", msg);
                 (StatusCode::INTERNAL_SERVER_ERROR, msg)
             }
         };
@@ -43,5 +49,14 @@ impl IntoResponse for AppError {
 impl From<String> for AppError {
     fn from(msg: String) -> Self {
         AppError::Internal(msg)
+    }
+}
+
+// Convert OpenCV errors automatically when using the `?` operator.
+// Example: `opencv::videoio::VideoCapture::new(0, CAP_ANY)?` in a function
+// returning Result<_, AppError> will auto-convert opencv::Error to AppError::OpenCv.
+impl From<opencv::Error> for AppError {
+    fn from(err: opencv::Error) -> Self {
+        AppError::OpenCv(format!("{}", err))
     }
 }

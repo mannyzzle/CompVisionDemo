@@ -26,3 +26,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Futures utilities — needed for WebSocket stream handling
 futures = "0.3"
+
+# Computer vision — OpenCV bindings for Rust
+# clang-runtime avoids needing libclang at build time on macOS
+opencv = { version = "0.98", features = ["clang-runtime"] }
+
+# Base64 encoding — for sending JPEG frames over WebSocket as text
+base64 = "0.22"
